@@ -5,6 +5,7 @@ import {ed25519,x25519} from '@noble/curves/ed25519.js'
 import {decryptSubmission,fromB64,publicKeyFor,toB64} from './crypto'
 import {targetFor,bodyFor,type Readable} from './format'
 import {classifyError,classifyResponse,retryDelay,type Outcome} from './delivery'
+import {createKeyCache} from './keycache'
 export interface Env {
  KEYS:DurableObjectNamespace<RelayKeys>;WEBHOOK_URL:string;KLUCHCAL_ORIGIN?:string;ORAPLOT_ORIGIN?:string;
  RELAY_PAIRING_TOKEN:string;WEBHOOK_IDEMPOTENT?:string;KLUCHCAL_PUBLIC_KEY?:string;ORAPLOT_PUBLIC_KEY?:string;WEBHOOK_SERVICE?:Fetcher;WEBHOOK_FORMAT?:string;
@@ -120,18 +121,27 @@ export class RelayKeys extends DurableObject<Env> {
  }
  private async readSecret(){const sk=await this.ctx.storage.get<Uint8Array>('relay_sk');if(!sk)throw new Error('key not initialized');return new Uint8Array(sk)}
 }
-let cached:{key:Uint8Array;at:number;origin:string}|null=null
+// One cache per trusted origin. Forced refreshes (after a failed signature)
+// are rate-limited in createKeyCache, so forged requests can't make the relay
+// refetch the key every time.
+const keyCaches=new Map<string,ReturnType<typeof createKeyCache>>()
 async function signingKey(env:Env,refresh=false){
  const pinned=env.KLUCHCAL_PUBLIC_KEY||env.ORAPLOT_PUBLIC_KEY
  if(pinned)return fromB64(pinned)
  const origin=(env.KLUCHCAL_ORIGIN||env.ORAPLOT_ORIGIN||'https://kluchcal.com').replace(/\/$/,'')
- if(!refresh&&cached&&cached.origin===origin&&Date.now()-cached.at<3600000)return cached.key
- let r=await fetch(origin+'/.well-known/kluchcal-delivery-key')
- // Existing app deployments expose only the legacy path. Both keys are read
- // from the configured trusted origin; an operational failure does not downgrade.
- if(r.status===404||r.status===410)r=await fetch(origin+'/.well-known/oraplot-delivery-key')
- if(!r.ok)throw new Error('signing key unavailable')
- const data=await r.json() as {public_key:string};cached={key:fromB64(data.public_key),at:Date.now(),origin};return cached.key
+ let cache=keyCaches.get(origin)
+ if(!cache){
+  cache=createKeyCache(async()=>{
+   let r=await fetch(origin+'/.well-known/kluchcal-delivery-key')
+   // Existing app deployments expose only the legacy path. Both keys are read
+   // from the configured trusted origin; an operational failure does not downgrade.
+   if(r.status===404||r.status===410)r=await fetch(origin+'/.well-known/oraplot-delivery-key')
+   if(!r.ok)throw new Error('signing key unavailable')
+   const data=await r.json() as {public_key:string};return fromB64(data.public_key)
+  })
+  keyCaches.set(origin,cache)
+ }
+ return cache(refresh)
 }
 export default {
  async fetch(request:Request,env:Env){
