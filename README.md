@@ -1,6 +1,6 @@
 # KluchCal relay
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/annangiv/kluchcal-relay)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/peragolabsllc/kluchcal-relay)
 
 Run your booking integrations in **your own Cloudflare account**. KluchCal sends encrypted booking details; your relay opens them and sends them to your tools. KluchCal never receives your private key, decrypted client details, or webhook destination.
 
